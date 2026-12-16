@@ -1,0 +1,90 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/infraestructura/persistencia/generado"
+  importFileExtension = "js"
+  moduleFormat        = "esm"
+  runtime             = "nodejs"
+}
+
+datasource db {
+  provider = "postgresql"
+  schemas = ["lone_schema", "admin_schema"]
+}
+
+/// Solicitudes de vacaciones. No almacena estado: se deriva de las fechas de aprobación/revocación.
+model vacaciones_emp {
+  id                  Int       @id @default(autoincrement())
+  id_usuario          Int
+  fecha_solicitud     DateTime  @default(now()) @db.Timestamptz(6)
+  fecha_inicio        DateTime  @db.Date
+  fecha_termina       DateTime  @db.Date
+  id_usuario_revoca   Int?
+  fecha_revocacion    DateTime? @db.Timestamptz(6)
+  motivo_revocacion   String?   @db.VarChar(200)
+  id_usuario_aprueba  Int?
+  fecha_aprobacion    DateTime? @db.Timestamptz(6)
+
+  usuario_solicitante usuarios @relation("vacaciones_solicitante", fields: [id_usuario], references: [id])
+  usuario_aprueba     usuarios? @relation("vacaciones_aprobador", fields: [id_usuario_aprueba], references: [id])
+  usuario_revoca      usuarios? @relation("vacaciones_revocador", fields: [id_usuario_revoca], references: [id])
+
+  @@schema("lone_schema")
+}
+
+/// Catálogo de días no laborables. No afecta la validación de rangos de vacaciones.
+model dias_no_laborables {
+  id       Int    @id @default(autoincrement())
+  ano      Int    @db.SmallInt
+  mes      Int    @db.SmallInt
+  dia      Int    @db.SmallInt
+  tipo_dia String @db.VarChar(2)
+
+  @@schema("lone_schema")
+}
+
+/// Usuarios de adminusuarios (lectura local para autenticación/autorización).
+model usuarios {
+  id                       Int       @id @default(autoincrement())
+  primer_nombre            String    @db.VarChar(20)
+  segundo_nombre           String?   @db.VarChar(20)
+  primer_apellido          String    @db.VarChar(20)
+  segundo_apellido         String?   @db.VarChar(20)
+  email                    String    @unique @db.VarChar(254)
+  clave                    String    @db.VarChar(120)
+  esta_activo              Boolean   @default(true)
+  creado_en                DateTime  @default(now()) @db.Timestamptz(6)
+  actualizado_en           DateTime  @default(now()) @db.Timestamptz(6)
+  debe_cambiar_contrasena  Boolean   @default(true)
+  intentos_fallidos        Int       @default(0) @db.SmallInt
+  bloqueado_hasta          DateTime? @db.Timestamptz(6)
+
+  roles                    roles_usuario[]
+  vacaciones_solicitadas   vacaciones_emp[] @relation("vacaciones_solicitante")
+  vacaciones_aprobadas     vacaciones_emp[] @relation("vacaciones_aprobador")
+  vacaciones_revocadas     vacaciones_emp[] @relation("vacaciones_revocador")
+
+  @@schema("admin_schema")
+}
+
+model roles {
+  id             Int       @id @default(autoincrement()) @db.SmallInt
+  nombre         String    @db.VarChar(30)
+  creado_en      DateTime  @default(now()) @db.Timestamptz(6)
+  actualizado_en DateTime  @default(now()) @db.Timestamptz(6)
+  descripcion    String?   @db.VarChar(255)
+
+  usuarios roles_usuario[]
+
+  @@schema("admin_schema")
+}
+
+model roles_usuario {
+  usuario_id Int
+  role_id    Int @db.SmallInt
+
+  usuario usuarios @relation(fields: [usuario_id], references: [id])
+  role    roles    @relation(fields: [role_id], references: [id])
+
+  @@id([usuario_id, role_id])
+  @@schema("admin_schema")
+}

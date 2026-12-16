@@ -1,0 +1,23 @@
+# Dependencias y artefactos de construcción
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Variables de entorno (nunca se versionan)
+.env
+.env.*
+!.env.example
+
+# Registros
+*.log
+npm-debug.log*
+
+# Editores y sistema
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Prisma local
+prisma/dev.db

@@ -1,0 +1,771 @@
+openapi: 3.1.0
+
+info:
+  title: API de administración de vacaciones
+  version: 0.1.0
+  contact:
+    name: Telmasur
+    email: soporte@telmasur.local
+  description: |
+    Contrato normativo de la API `001-vacaciones_emp`.
+
+    **Alcance**
+    - Gestión de solicitudes de vacaciones (`lone_schema.vacaciones_emp`).
+    - Gestión/consulta de días no laborables (`lone_schema.dias_no_laborables`).
+
+    **Convenciones**
+    - Rutas y campos JSON en español, `snake_case`/kebab-case (rutas).
+    - Fechas hora en ISO 8601 UTC (timestamptz). Fechas de rango en formato `YYYY-MM-DD`.
+    - Errores en `application/problem+json` (RFC 9457) con `type`, `title`,
+      `status`, `detail`, `instance`. Las violaciones de validación añaden `errores`.
+    - Autenticación por JWT Bearer emitido por `adminusuarios` (mismo `JWT_SECRET`).
+    - Autorización por rol (`ADMIN`, `REVISOR`) y estado de usuario en `admin_schema`.
+
+servers:
+  - url: http://localhost:3002
+    description: Desarrollo local
+
+tags:
+  - name: Salud
+    description: Estado del proceso.
+  - name: Vacaciones
+    description: Solicitudes de vacaciones de empleados.
+  - name: Días no laborables
+    description: Catálogo de días no laborables.
+
+paths:
+  /health/live:
+    get:
+      tags: [Salud]
+      summary: Señal de vida
+      description: Indica si el proceso está en ejecución.
+      operationId: estadoVivo
+      security: []
+      responses:
+        '200':
+          description: El proceso está vivo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstadoVivo'
+
+  /health/ready:
+    get:
+      tags: [Salud]
+      summary: Disponibilidad para atender tráfico
+      description: Verifica que la API y la base de datos estén listas para atender tráfico.
+      operationId: estadoListo
+      security: []
+      responses:
+        '200':
+          description: La API y la base de datos están listas.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstadoListo'
+        '503':
+          description: No lista.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problema'
+
+  /api/v1/vacaciones:
+    get:
+      tags: [Vacaciones]
+      summary: Listar solicitudes de vacaciones
+      description: |
+        ADMIN: lista todas las solicitudes (con filtros opcionales).
+        REVISOR: lista solo sus propias solicitudes (el filtro `id_usuario` no aplica a REVISOR; el sistema limita por identidad).
+      operationId: listarVacaciones
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/PorPagina'
+        - name: id_usuario
+          in: query
+          required: false
+          description: Filtra por usuario solicitante (solo ADMIN; REVISOR se ignora/limita a sí mismo).
+          schema:
+            type: integer
+            minimum: 1
+        - name: estado
+          in: query
+          required: false
+          description: Estado lógico calculado.
+          schema:
+            $ref: '#/components/schemas/EstadoVacacion'
+        - name: fecha_inicio_desde
+          in: query
+          required: false
+          description: Incluye solicitudes con `fecha_inicio` >= valor.
+          schema:
+            type: string
+            format: date
+        - name: fecha_inicio_hasta
+          in: query
+          required: false
+          description: Incluye solicitudes con `fecha_inicio` <= valor.
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Página de solicitudes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginaVacaciones'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '422':
+          $ref: '#/components/responses/ValidacionFallida'
+    post:
+      tags: [Vacaciones]
+      summary: Crear solicitud de vacaciones propia
+      description: |
+        Solo REVISOR. El sistema fija `id_usuario` y `fecha_solicitud`.
+        Los campos de aprobación/revocación se crean en null.
+      operationId: crearVacacion
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CrearVacacion'
+      responses:
+        '201':
+          description: Solicitud creada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Vacacion'
+        '400':
+          $ref: '#/components/responses/SolicitudInvalida'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+        '422':
+          $ref: '#/components/responses/ValidacionFallida'
+
+  /api/v1/vacaciones/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdVacacion'
+    get:
+      tags: [Vacaciones]
+      summary: Consultar solicitud de vacaciones
+      description: ADMIN puede consultar cualquiera. REVISOR solo las propias (si no es propia, 404).
+      operationId: consultarVacacion
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Solicitud encontrada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Vacacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+    patch:
+      tags: [Vacaciones]
+      summary: Editar solicitud de vacaciones pendiente propia
+      description: |
+        Solo REVISOR dueño, solo si estado es `pendiente`. Solo permite modificar `fecha_inicio` y `fecha_termina`.
+      operationId: editarVacacion
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EditarVacacion'
+      responses:
+        '200':
+          description: Solicitud actualizada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Vacacion'
+        '400':
+          $ref: '#/components/responses/SolicitudInvalida'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+        '422':
+          $ref: '#/components/responses/ValidacionFallida'
+
+  /api/v1/vacaciones/{id}/aprobar:
+    parameters:
+      - $ref: '#/components/parameters/IdVacacion'
+    post:
+      tags: [Vacaciones]
+      summary: Aprobar solicitud de vacaciones
+      description: |
+        Acción unitaria. Solo ADMIN. Solo si estado es `pendiente`.
+        El sistema fija `fecha_aprobacion=now()` e `id_usuario_aprueba` (actor). No modifica otros campos.
+      operationId: aprobarVacacion
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Solicitud aprobada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Vacacion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+
+  /api/v1/vacaciones/{id}/revocar:
+    parameters:
+      - $ref: '#/components/parameters/IdVacacion'
+    post:
+      tags: [Vacaciones]
+      summary: Revocar solicitud de vacaciones
+      description: |
+        Acción unitaria. Solo ADMIN. Permitido si estado es `pendiente` o `aprobada`. Prohibido si ya está `revocada`.
+        El sistema fija `fecha_revocacion=now()`, `id_usuario_revoca` (actor) y `motivo_revocacion` (opcional).
+      operationId: revocarVacacion
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RevocarVacacion'
+      responses:
+        '200':
+          description: Solicitud revocada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Vacacion'
+        '400':
+          $ref: '#/components/responses/SolicitudInvalida'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+        '422':
+          $ref: '#/components/responses/ValidacionFallida'
+
+  /api/v1/dias-no-laborables:
+    get:
+      tags: [Días no laborables]
+      summary: Listar días no laborables
+      description: Acceso de lectura para ADMIN y REVISOR.
+      operationId: listarDiasNoLaborables
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: ano
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1900
+            maximum: 9999
+        - name: mes
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 12
+      responses:
+        '200':
+          description: Lista de días no laborables.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListaDiasNoLaborables'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '422':
+          $ref: '#/components/responses/ValidacionFallida'
+    post:
+      tags: [Días no laborables]
+      summary: Crear día no laborable
+      description: Solo ADMIN.
+      operationId: crearDiaNoLaborable
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CrearDiaNoLaborable'
+      responses:
+        '201':
+          description: Día no laborable creado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiaNoLaborable'
+        '400':
+          $ref: '#/components/responses/SolicitudInvalida'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+        '422':
+          $ref: '#/components/responses/ValidacionFallida'
+
+  /api/v1/dias-no-laborables/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdDiaNoLaborable'
+    get:
+      tags: [Días no laborables]
+      summary: Consultar día no laborable
+      description: Acceso de lectura para ADMIN y REVISOR.
+      operationId: consultarDiaNoLaborable
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Día no laborable encontrado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiaNoLaborable'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+    patch:
+      tags: [Días no laborables]
+      summary: Editar día no laborable
+      description: Solo ADMIN.
+      operationId: editarDiaNoLaborable
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EditarDiaNoLaborable'
+      responses:
+        '200':
+          description: Día no laborable actualizado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiaNoLaborable'
+        '400':
+          $ref: '#/components/responses/SolicitudInvalida'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+        '422':
+          $ref: '#/components/responses/ValidacionFallida'
+    delete:
+      tags: [Días no laborables]
+      summary: Eliminar día no laborable
+      description: Solo ADMIN.
+      operationId: eliminarDiaNoLaborable
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Día no laborable eliminado.
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/Prohibido'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT de acceso emitido por adminusuarios.
+
+  parameters:
+    IdVacacion:
+      name: id
+      in: path
+      required: true
+      description: Identificador de la solicitud de vacaciones.
+      schema:
+        type: integer
+        minimum: 1
+    IdDiaNoLaborable:
+      name: id
+      in: path
+      required: true
+      description: Identificador del día no laborable.
+      schema:
+        type: integer
+        minimum: 1
+    Pagina:
+      name: pagina
+      in: query
+      required: false
+      description: Número de página (1-based).
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PorPagina:
+      name: por_pagina
+      in: query
+      required: false
+      description: Cantidad de elementos por página.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  schemas:
+    EstadoVivo:
+      type: object
+      required: [estado]
+      properties:
+        estado:
+          type: string
+          example: vivo
+
+    EstadoListo:
+      type: object
+      required: [estado, base_datos]
+      properties:
+        estado:
+          type: string
+          example: listo
+        base_datos:
+          type: string
+          example: ok
+
+    Problema:
+      type: object
+      description: Cuerpo de error según RFC 9457.
+      required: [type, title, status, detail, instance]
+      properties:
+        type:
+          type: string
+          format: uri
+          example: https://telmasur.example/problemas/conflicto
+        title:
+          type: string
+          example: Conflicto de negocio
+        status:
+          type: integer
+          example: 409
+        detail:
+          type: string
+          example: La solicitud ya fue revocada.
+        instance:
+          type: string
+          format: uri-reference
+          example: /api/v1/vacaciones/1/aprobar
+
+    ErrorCampo:
+      type: object
+      required: [campo, mensaje]
+      properties:
+        campo:
+          type: string
+          example: fecha_termina
+        mensaje:
+          type: string
+          example: fecha_termina debe ser mayor que fecha_inicio.
+        codigo:
+          type: string
+          example: rango_invalido
+
+    ProblemaValidacion:
+      allOf:
+        - $ref: '#/components/schemas/Problema'
+        - type: object
+          required: [errores]
+          properties:
+            errores:
+              type: array
+              description: Un elemento por criterio incumplido.
+              items:
+                $ref: '#/components/schemas/ErrorCampo'
+
+    EstadoVacacion:
+      type: string
+      description: Estado lógico calculado (no almacenado en BD).
+      enum: [pendiente, aprobada, revocada]
+
+    Vacacion:
+      type: object
+      required:
+        - id
+        - id_usuario
+        - fecha_solicitud
+        - fecha_inicio
+        - fecha_termina
+        - fecha_revocacion
+        - motivo_revocacion
+        - id_usuario_revoca
+        - fecha_aprobacion
+        - id_usuario_aprueba
+        - estado
+      properties:
+        id:
+          type: integer
+          example: 1
+        id_usuario:
+          type: integer
+          description: Usuario solicitante (dueño).
+          example: 10
+        fecha_solicitud:
+          type: string
+          format: date-time
+          description: Fecha/hora de creación (sistema).
+          example: '2026-12-16T10:00:00Z'
+        fecha_inicio:
+          type: string
+          format: date
+          example: '2026-12-20'
+        fecha_termina:
+          type: string
+          format: date
+          example: '2026-12-31'
+        fecha_revocacion:
+          type: [string, 'null']
+          format: date-time
+          example: null
+        motivo_revocacion:
+          type: [string, 'null']
+          maxLength: 200
+          example: null
+        id_usuario_revoca:
+          type: [integer, 'null']
+          example: null
+        fecha_aprobacion:
+          type: [string, 'null']
+          format: date-time
+          example: null
+        id_usuario_aprueba:
+          type: [integer, 'null']
+          example: null
+        estado:
+          $ref: '#/components/schemas/EstadoVacacion'
+
+    CrearVacacion:
+      type: object
+      required: [fecha_inicio, fecha_termina]
+      additionalProperties: false
+      properties:
+        fecha_inicio:
+          type: string
+          format: date
+        fecha_termina:
+          type: string
+          format: date
+          description: Debe ser mayor que fecha_inicio.
+
+    EditarVacacion:
+      type: object
+      required: [fecha_inicio, fecha_termina]
+      additionalProperties: false
+      properties:
+        fecha_inicio:
+          type: string
+          format: date
+        fecha_termina:
+          type: string
+          format: date
+          description: Debe ser mayor que fecha_inicio.
+
+    RevocarVacacion:
+      type: object
+      additionalProperties: false
+      properties:
+        motivo_revocacion:
+          type: [string, 'null']
+          maxLength: 200
+          description: Motivo opcional de la revocación.
+
+    PaginaVacaciones:
+      type: object
+      required: [datos, meta]
+      properties:
+        datos:
+          type: array
+          items:
+            $ref: '#/components/schemas/Vacacion'
+        meta:
+          $ref: '#/components/schemas/Paginacion'
+
+    Paginacion:
+      type: object
+      required: [pagina, por_pagina, total]
+      properties:
+        pagina:
+          type: integer
+          example: 1
+        por_pagina:
+          type: integer
+          example: 20
+        total:
+          type: integer
+          example: 25
+
+    DiaNoLaborable:
+      type: object
+      required: [id, ano, mes, dia, tipo_dia]
+      properties:
+        id:
+          type: integer
+          example: 1
+        ano:
+          type: integer
+          minimum: 1900
+          maximum: 9999
+          example: 2026
+        mes:
+          type: integer
+          minimum: 1
+          maximum: 12
+          example: 12
+        dia:
+          type: integer
+          minimum: 1
+          maximum: 31
+          example: 25
+        tipo_dia:
+          $ref: '#/components/schemas/TipoDiaNoLaborable'
+
+    TipoDiaNoLaborable:
+      type: string
+      description: S=Sábado, D=Domingo, F=Festivo.
+      enum: [S, D, F]
+
+    CrearDiaNoLaborable:
+      type: object
+      required: [ano, mes, dia, tipo_dia]
+      additionalProperties: false
+      properties:
+        ano:
+          type: integer
+          minimum: 1900
+          maximum: 9999
+        mes:
+          type: integer
+          minimum: 1
+          maximum: 12
+        dia:
+          type: integer
+          minimum: 1
+          maximum: 31
+        tipo_dia:
+          $ref: '#/components/schemas/TipoDiaNoLaborable'
+
+    EditarDiaNoLaborable:
+      type: object
+      required: [ano, mes, dia, tipo_dia]
+      additionalProperties: false
+      properties:
+        ano:
+          type: integer
+          minimum: 1900
+          maximum: 9999
+        mes:
+          type: integer
+          minimum: 1
+          maximum: 12
+        dia:
+          type: integer
+          minimum: 1
+          maximum: 31
+        tipo_dia:
+          $ref: '#/components/schemas/TipoDiaNoLaborable'
+
+    ListaDiasNoLaborables:
+      type: object
+      required: [datos]
+      properties:
+        datos:
+          type: array
+          items:
+            $ref: '#/components/schemas/DiaNoLaborable'
+
+  responses:
+    NoAutenticado:
+      description: Falta autenticación, el token es inválido/vencido o el usuario no está activo.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problema'
+    Prohibido:
+      description: No autorizado por rol o debe cambiar contraseña en adminusuarios.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problema'
+    NoEncontrado:
+      description: Recurso no encontrado (o no visible para el actor).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problema'
+    Conflicto:
+      description: Conflicto de negocio (estado, solape, duplicado, transición inválida).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problema'
+    ValidacionFallida:
+      description: Error de validación de entrada.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemaValidacion'
+    SolicitudInvalida:
+      description: JSON malformado o solicitud sintácticamente inválida.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problema'
